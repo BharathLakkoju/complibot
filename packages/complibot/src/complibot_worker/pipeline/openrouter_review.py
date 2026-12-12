@@ -425,194 +425,211 @@ async def run_openrouter_review(
 ) -> None:
     review_res = await db.execute(select(Review).where(Review.id == review_id))
     review = review_res.scalar_one()
-    doc_id = review.document_ids[0]
-    doc_res = await db.execute(select(Document).where(Document.id == doc_id))
-    document = doc_res.scalar_one()
-    settings = get_settings()
-    text = await resolve_document_text(db, settings, document, persist=True)
-    if not text.strip():
-        raise DocumentTextError("empty_text", "Document text is empty; cannot run review.")
+    doc_ids = list(review.document_ids or [])
+    if not doc_ids:
+        raise DocumentTextError("empty_text", "Review has no documents; cannot run review.")
 
+    settings = get_settings()
     control_alias_index = _build_control_alias_index(review.framework_codes, frameworks_path)
-    chunks = _split_document_chunks(text)
     client = http_client or create_openrouter_http_client(settings)
 
-    chunk_results: list[tuple[str | None, list[dict[str, Any]]]] = []
-    model_used = settings.openrouter_model
-    for chunk in chunks:
-        prompt = _build_prompt(
-            framework_codes=review.framework_codes,
-            frameworks_path=frameworks_path,
-            document_text=chunk,
-        )
-        raw_response, model_used = await asyncio.to_thread(
-            _invoke_with_fallback, client, settings, prompt
-        )
-        chunk_results.append(_parse_response_payload(raw_response))
-
-    doc_type, raw_findings = _merge_raw_findings(chunk_results)
-
-    chunk_id = new_id("chk")
     findings_count = 0
     discarded = 0
     discard_reasons: Counter[str] = Counter()
     discarded_ref_samples: list[str] = []
     discarded_ref_seen: set[str] = set()
-    gaps_suppressed_chunked = len(chunks) > 1
+    gaps_suppressed_chunked = False
+    model_used = settings.openrouter_model
+    doc_type: str | None = None
+    raw_findings: list[dict[str, Any]] = []
+    chunks: list[str] = []
 
-    for raw in raw_findings:
-        raw_ref = str(_field(raw, "controlRef", "control_ref") or "").strip()
-        resolved = _resolve_control_ref(raw_ref, control_alias_index)
-        if resolved is None:
-            discarded += 1
-            discard_reasons["unknown_control_ref"] += 1
-            _record_discarded_ref(discarded_ref_samples, discarded_ref_seen, raw_ref)
-            continue
-        ref, fw, ctrl = resolved
-        if doc_type == "controller_notice" and _is_art28_processor_ref(raw_ref):
-            discarded += 1
-            discard_reasons["art28_suppressed_controller_notice"] += 1
-            continue
-        kind = coerce_kind(_field(raw, "kind"))
-        if kind is None:
-            discarded += 1
-            discard_reasons["invalid_kind"] += 1
-            continue
-        if gaps_suppressed_chunked and kind == "gap":
-            discarded += 1
-            discard_reasons["gap_suppressed_chunked"] += 1
-            continue
-        quote = str(_field(raw, "quote") or "")
-        support = str(_field(raw, "support") or "").strip()
-        if kind != "gap":
-            if _word_count(quote) < 4:
+    for doc_id in doc_ids:
+        doc_res = await db.execute(select(Document).where(Document.id == doc_id))
+        document = doc_res.scalar_one_or_none()
+        if document is None:
+            raise DocumentTextError("missing_document", f"Document {doc_id} not found.")
+        text = await resolve_document_text(db, settings, document, persist=True)
+        if not text.strip():
+            raise DocumentTextError("empty_text", "Document text is empty; cannot run review.")
+
+        chunks = _split_document_chunks(text)
+        chunk_results: list[tuple[str | None, list[dict[str, Any]]]] = []
+        for chunk in chunks:
+            prompt = _build_prompt(
+                framework_codes=review.framework_codes,
+                frameworks_path=frameworks_path,
+                document_text=chunk,
+            )
+            raw_response, model_used = await asyncio.to_thread(
+                _invoke_with_fallback, client, settings, prompt
+            )
+            chunk_results.append(_parse_response_payload(raw_response))
+
+        doc_type, raw_findings = _merge_raw_findings(chunk_results)
+        chunk_id = new_id("chk")
+        gaps_suppressed_chunked = gaps_suppressed_chunked or len(chunks) > 1
+
+        for raw in raw_findings:
+            raw_ref = str(_field(raw, "controlRef", "control_ref") or "").strip()
+            resolved = _resolve_control_ref(raw_ref, control_alias_index)
+            if resolved is None:
                 discarded += 1
-                discard_reasons["quote_too_short"] += 1
+                discard_reasons["unknown_control_ref"] += 1
+                _record_discarded_ref(discarded_ref_samples, discarded_ref_seen, raw_ref)
                 continue
-            if not support:
+            ref, fw, ctrl = resolved
+            if doc_type == "controller_notice" and _is_art28_processor_ref(raw_ref):
                 discarded += 1
-                discard_reasons["missing_support"] += 1
+                discard_reasons["art28_suppressed_controller_notice"] += 1
                 continue
-            span = locate_verified_citation(text, quote)
-            if span is None:
+            kind = coerce_kind(_field(raw, "kind"))
+            if kind is None:
                 discarded += 1
-                discard_reasons["citation_not_found"] += 1
+                discard_reasons["invalid_kind"] += 1
                 continue
-            char_start, char_end, verified_quote = span
-        else:
-            char_start, char_end, verified_quote = 0, 0, ""
-            if quote:
+            if gaps_suppressed_chunked and kind == "gap":
+                discarded += 1
+                discard_reasons["gap_suppressed_chunked"] += 1
+                continue
+            quote = str(_field(raw, "quote") or "")
+            support = str(_field(raw, "support") or "").strip()
+            if kind != "gap":
                 if _word_count(quote) < 4:
                     discarded += 1
                     discard_reasons["quote_too_short"] += 1
                     continue
-                span = locate_verified_citation(text, quote)
-                if span is None:
+                if not support:
+                    discarded += 1
+                    discard_reasons["missing_support"] += 1
+                    continue
+                match = locate_verified_citation(text, quote)
+                if match is None:
                     discarded += 1
                     discard_reasons["citation_not_found"] += 1
                     continue
-                char_start, char_end, verified_quote = span
-        title = str(_field(raw, "title") or f"Review: {ctrl.get('title', ref)}")[:200]
-        rationale = str(_field(raw, "rationale") or "")[:4000]
-        if not rationale.strip():
-            discarded += 1
-            discard_reasons["missing_rationale"] += 1
-            continue
-        if kind == "gap" and len(rationale.strip()) < 20:
-            discarded += 1
-            discard_reasons["gap_rationale_too_short"] += 1
-            continue
-        remediation_text = str(
-            _field(raw, "remediationSummary", "remediation_summary", "remediation") or ""
-        )[:400]
+                char_start, char_end, verified_quote = match.start, match.end, match.slice
+                citation_repaired = match.repaired
+            else:
+                char_start, char_end, verified_quote = 0, 0, ""
+                citation_repaired = False
+                if quote:
+                    if _word_count(quote) < 4:
+                        discarded += 1
+                        discard_reasons["quote_too_short"] += 1
+                        continue
+                    match = locate_verified_citation(text, quote)
+                    if match is None:
+                        discarded += 1
+                        discard_reasons["citation_not_found"] += 1
+                        continue
+                    char_start, char_end, verified_quote = match.start, match.end, match.slice
+                    citation_repaired = match.repaired
+            title = str(_field(raw, "title") or f"Review: {ctrl.get('title', ref)}")[:200]
+            rationale = str(_field(raw, "rationale") or "")[:4000]
+            if not rationale.strip():
+                discarded += 1
+                discard_reasons["missing_rationale"] += 1
+                continue
+            if kind == "gap" and len(rationale.strip()) < 20:
+                discarded += 1
+                discard_reasons["gap_rationale_too_short"] += 1
+                continue
+            remediation_text = str(
+                _field(raw, "remediationSummary", "remediation_summary", "remediation") or ""
+            )[:400]
 
-        draft_id = new_id("dft")
-        if token_streaming and rationale:
-            for i in range(0, len(rationale), 40):
-                part = rationale[i : i + 40]
-                await review_hub.broadcast_ephemeral(
-                    review_id,
-                    {
-                        "v": 1,
-                        "type": "finding.delta",
-                        "id": new_id("evt"),
-                        "reviewId": review_id,
-                        "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                        "payload": {
-                            "draftId": draft_id,
-                            "controlRef": ref,
-                            "field": "rationale",
-                            "text": part,
+            draft_id = new_id("dft")
+            if token_streaming and rationale:
+                for i in range(0, len(rationale), 40):
+                    part = rationale[i : i + 40]
+                    await review_hub.broadcast_ephemeral(
+                        review_id,
+                        {
+                            "v": 1,
+                            "type": "finding.delta",
+                            "id": new_id("evt"),
+                            "reviewId": review_id,
+                            "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                            "payload": {
+                                "draftId": draft_id,
+                                "controlRef": ref,
+                                "field": "rationale",
+                                "text": part,
+                            },
                         },
-                    },
+                    )
+
+            citations: list[Citation] = []
+            if verified_quote:
+                citations.append(
+                    Citation(
+                        document_id=doc_id,
+                        chunk_id=chunk_id,
+                        char_start=char_start,
+                        char_end=char_end,
+                        quote=verified_quote,
+                    )
                 )
 
-        citations: list[Citation] = []
-        if verified_quote:
-            citations.append(
-                Citation(
-                    document_id=doc_id,
-                    chunk_id=chunk_id,
-                    char_start=char_start,
-                    char_end=char_end,
-                    quote=verified_quote,
-                )
-            )
+            system_flags: list[str] = []
+            if doc_type:
+                system_flags.append(f"document_type:{doc_type}")
+            if citation_repaired:
+                system_flags.append("citation_repaired")
 
-        system_flags: list[str] = []
-        if doc_type:
-            system_flags.append(f"document_type:{doc_type}")
-
-        finding = Finding(
-            id=new_finding_id(),
-            tenant_id=tenant_id,
-            project_id=review.project_id,
-            review_id=review_id,
-            framework=fw,
-            control_id=str(ctrl.get("id", ref)),
-            control_ref=ref,
-            kind=kind,
-            title=title,
-            severity=coerce_severity(_field(raw, "severity")),
-            confidence=Confidence(
-                score=0.72,
-                band="medium",
-                reason="OpenRouter assessment (pre-calibration)",
-                calibrated=False,
-            ),
-            rationale=rationale,
-            remediation=Remediation(summary=remediation_text or "Review contractual alignment."),
-            citations=citations,
-            status="open",
-            version=1,
-            system_flags=system_flags,
-            provenance=FindingProvenance(
-                provider="openrouter",
-                model_id=model_used,
-                prompt_version=PROMPT_VERSION,
-                pack_version="pack-yaml",
-            ),
-            created_at=datetime.now(UTC),
-        )
-        db.add(
-            FindingRow(
-                id=finding.id,
+            finding = Finding(
+                id=new_finding_id(),
                 tenant_id=tenant_id,
                 project_id=review.project_id,
                 review_id=review_id,
-                payload=finding.model_dump(by_alias=True, mode="json"),
+                framework=fw,
+                control_id=str(ctrl.get("id", ref)),
+                control_ref=ref,
+                kind=kind,
+                title=title,
+                severity=coerce_severity(_field(raw, "severity")),
+                confidence=Confidence(
+                    score=0.72,
+                    band="medium",
+                    reason="OpenRouter assessment (pre-calibration)",
+                    calibrated=False,
+                ),
+                rationale=rationale,
+                remediation=Remediation(
+                    summary=remediation_text or "Review contractual alignment."
+                ),
+                citations=citations,
+                status="open",
                 version=1,
+                system_flags=system_flags,
+                provenance=FindingProvenance(
+                    provider="openrouter",
+                    model_id=model_used,
+                    prompt_version=PROMPT_VERSION,
+                    pack_version="pack-yaml",
+                ),
+                created_at=datetime.now(UTC),
             )
-        )
-        await append_review_event(
-            db,
-            tenant_id=tenant_id,
-            review_id=review_id,
-            event_type="finding.created",
-            payload={"finding": finding.model_dump(by_alias=True, mode="json")},
-        )
-        findings_count += 1
-        await db.commit()
+            db.add(
+                FindingRow(
+                    id=finding.id,
+                    tenant_id=tenant_id,
+                    project_id=review.project_id,
+                    review_id=review_id,
+                    payload=finding.model_dump(by_alias=True, mode="json"),
+                    version=1,
+                )
+            )
+            await append_review_event(
+                db,
+                tenant_id=tenant_id,
+                review_id=review_id,
+                event_type="finding.created",
+                payload={"finding": finding.model_dump(by_alias=True, mode="json")},
+            )
+            findings_count += 1
+            await db.commit()
 
     review.status = "completed"
     status_payload: dict[str, Any] = {

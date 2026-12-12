@@ -146,6 +146,11 @@ export default function ProjectPage() {
       <p className="-mt-4 text-xs text-[var(--text-muted)]">
         Demo only: use synthetic or public sample contracts.
       </p>
+      <p className="mt-2 text-sm">
+        <Link href={`/projects/${projectId}/report`} className="underline">
+          Open report
+        </Link>
+      </p>
 
       <section className="mt-6 rounded-lg border border-[var(--border)] p-4">
         <h2 className="text-sm font-medium">Upload file</h2>

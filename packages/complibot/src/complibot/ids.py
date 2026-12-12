@@ -39,3 +39,7 @@ def new_decision_id() -> str:
 
 def new_comment_id() -> str:
     return new_id("cmt")
+
+
+def new_scan_id() -> str:
+    return new_id("scn")

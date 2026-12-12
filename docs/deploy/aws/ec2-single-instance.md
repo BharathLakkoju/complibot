@@ -128,6 +128,14 @@ docker compose --profile tls -f docker-compose.prod.yml build web
 docker compose --profile tls -f docker-compose.prod.yml up -d
 ```
 
+## 3b. Prove the live demo
+
+```bash
+uv run python scripts/demo_proof.py --base-url https://<API_DOMAIN> --label public
+```
+
+Open `https://<API_DOMAIN>/demo-proof` for the pass/fail dashboard. Auth on this path is HS256 register/login (not Cognito).
+
 ## 4. Database backups (cron)
 
 `cronie` is installed and `crond` enabled by user-data. The instance role can put and get objects under

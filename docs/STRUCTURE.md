@@ -5,6 +5,7 @@ complibot/
 ├── apps/
 │   ├── api/              # API service entry (main.py); Alembic config
 │   ├── worker/           # Worker service entry (main.py)
+│   ├── crawler/          # Go site crawler (Privacy/Terms/Cookie); :8081
 │   └── web/              # Next.js 16 frontend
 ├── packages/
 │   ├── complibot/        # Python: complibot + complibot_worker (src layout)

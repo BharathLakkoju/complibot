@@ -11,7 +11,7 @@ export function AppHeader({ title }: { title?: string }) {
       <div className="flex items-center gap-4">
         {title ? <h1 className="text-2xl font-semibold">{title}</h1> : null}
         <Link href="/" className="text-sm text-[var(--text-muted)] underline">
-          Home
+          Scan
         </Link>
         {isSignedIn && (
           <Link href="/projects" className="text-sm text-[var(--text-muted)] underline">

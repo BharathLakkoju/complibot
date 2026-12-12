@@ -10,20 +10,20 @@ curl -s https://api.yourdomain.com/health
 
 Expected: `{"status":"ok"}`
 
-## 16.2 Readiness (when implemented)
+## 16.2 Demo proof (recommended)
 
 ```bash
-curl -s https://api.yourdomain.com/v1/readyz
+uv run python scripts/demo_proof.py --base-url https://yourdomain.com --label public
 ```
 
-Should check DB, S3, SQS (skill target).
+Then open `https://yourdomain.com/demo-proof`. Live probe remains `GET /health` (there is no `/v1/readyz` on the budget demo).
 
 ## 16.3 WebSocket handshake
 
 Use a WS client (e.g. `websocat`, Postman, or browser test harness):
 
-1. Obtain valid **Cognito access token** (or dev token only in non-prod).
-2. Connect: `wss://api.yourdomain.com/v1/reviews/REV_ID/ws`
+1. Obtain a JWT from `/v1/auth/login` or `/v1/auth/register` (HS256 demo auth). Cognito is future.
+2. Connect: `wss://yourdomain.com/v1/reviews/REV_ID/ws` (same-origin Caddy) or the API host if split.
 3. Send first message:
 
 ```json

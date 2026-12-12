@@ -1,0 +1,58 @@
+{
+  "label": "local",
+  "baseUrl": "http://127.0.0.1:8000",
+  "apiUrl": "http://127.0.0.1:8000",
+  "gitSha": "218ce78",
+  "generatedAt": "2026-12-11T18:27:03.269462+00:00",
+  "scenarios": [
+    {
+      "name": "health",
+      "ok": true,
+      "detail": "{'status': 'ok'}"
+    },
+    {
+      "name": "register_or_login",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "create_project",
+      "ok": true,
+      "detail": "200"
+    },
+    {
+      "name": "paste_document",
+      "ok": true,
+      "detail": "200"
+    },
+    {
+      "name": "start_review",
+      "ok": true,
+      "detail": "200"
+    },
+    {
+      "name": "findings_with_citations",
+      "ok": true,
+      "detail": "count=11 cite_ok=True"
+    },
+    {
+      "name": "generate_report_json",
+      "ok": true,
+      "detail": "status=200 disclaimer=True"
+    }
+  ],
+  "allOk": true,
+  "evalMetrics": {
+    "status": "measured",
+    "citationExistence": 1.0,
+    "schemaViolations": 0,
+    "precision": 0.0196078431372549,
+    "recall": 0.07692307692307693,
+    "f1": 0.03125,
+    "tp": 1,
+    "fp": 50,
+    "fn": 12,
+    "injectionOk": true
+  },
+  "playwright": null
+}

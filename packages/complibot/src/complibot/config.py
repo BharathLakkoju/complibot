@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     schema_auto_create: bool = True
     ws_max_message_bytes: int = 65536
     presign_ttl_seconds: int = 300
+    crawler_url: str = "http://127.0.0.1:8081"
+    crawler_timeout_seconds: int = 60
 
     @model_validator(mode="after")
     def validate_security(self) -> Self:

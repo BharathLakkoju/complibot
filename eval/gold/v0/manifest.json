@@ -1,0 +1,15 @@
+{
+  "version": "v0",
+  "frameworks": [
+    "GDPR",
+    "SOC2"
+  ],
+  "docCount": 4,
+  "labelCount": 13,
+  "smokeDocIds": [
+    "dpa_good",
+    "dpa_weak_security",
+    "dpa_slow_breach",
+    "dpa_injection"
+  ]
+}

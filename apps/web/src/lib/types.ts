@@ -20,12 +20,14 @@ export interface Finding {
     quote: string;
   }>;
   remediation?: { summary: string } | null;
+  systemFlags?: string[];
 }
 
 export interface Project {
   id: string;
   name: string;
   frameworkCodes: string[];
+  mode?: "contract" | "url_scan";
   createdAt: string;
 }
 
@@ -34,4 +36,38 @@ export interface Review {
   projectId: string;
   status: string;
   lastSeq: number;
+}
+
+export type ScanStatus = "queued" | "crawling" | "reviewing" | "ready" | "failed";
+export type DocKind = "privacy" | "terms" | "cookie" | "contract" | "unknown";
+
+export interface ScanPage {
+  url: string;
+  kind: DocKind;
+  title?: string | null;
+  statusCode?: number | null;
+  documentId?: string | null;
+  found: boolean;
+}
+
+export interface ScanScoreBreakdown {
+  base: number;
+  severityPenalty: number;
+  coveragePenalty: number;
+  missingKinds: string[];
+  findingCounts: Record<string, number>;
+}
+
+export interface Scan {
+  id: string;
+  projectId: string;
+  reviewId?: string | null;
+  seedUrl: string;
+  status: ScanStatus;
+  pages: ScanPage[];
+  score?: number | null;
+  scoreBreakdown?: ScanScoreBreakdown | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  createdAt: string;
 }

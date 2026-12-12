@@ -318,8 +318,10 @@ def test_openrouter_malformed_findings_array_raises() -> None:
 
 
 def test_locate_verified_citation_openrouter_fixture() -> None:
-    span = locate_verified_citation(QA_POLICY_TEXT, DPA_QUOTE)
-    assert span is not None
+    match = locate_verified_citation(QA_POLICY_TEXT, DPA_QUOTE)
+    assert match is not None
+    assert match.mode == "exact"
+    assert match.repaired is False
 
 
 def test_resolve_control_ref_art32_maps_to_composite_pack_key() -> None:
@@ -369,12 +371,22 @@ def test_resolve_control_ref_bare_art28_stays_ambiguous() -> None:
     assert _resolve_control_ref("Art. 28", index) is None
 
 
-def test_locate_verified_citation_case_and_whitespace_insensitive() -> None:
-    span = locate_verified_citation(QA_POLICY_TEXT, "data   processing agreement (dpa)")
-    assert span is not None
-    start, end, quote = span
-    assert quote == QA_POLICY_TEXT[start:end]
-    assert quote == DPA_QUOTE
+def test_locate_verified_citation_case_fold() -> None:
+    match = locate_verified_citation(QA_POLICY_TEXT, "data processing agreement (dpa)")
+    assert match is not None
+    assert match.slice == QA_POLICY_TEXT[match.start : match.end]
+    assert match.slice == DPA_QUOTE
+    assert match.mode == "case_fold"
+    assert match.repaired is True
+
+
+def test_locate_verified_citation_whitespace_repair() -> None:
+    match = locate_verified_citation(QA_POLICY_TEXT, "data   processing agreement (dpa)")
+    assert match is not None
+    assert match.slice == QA_POLICY_TEXT[match.start : match.end]
+    assert match.slice == DPA_QUOTE
+    assert match.mode == "whitespace"
+    assert match.repaired is True
 
 
 def test_locate_verified_citation_rejects_fabricated_quote() -> None:

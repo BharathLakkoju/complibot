@@ -29,11 +29,12 @@ GDPR_VENDOR_REF = "Art. 28(3)"
 
 def test_locate_verified_citation_exact_slice() -> None:
     text = "before " + DPA_QUOTE + " after"
-    span = locate_verified_citation(text, DPA_QUOTE)
-    assert span is not None
-    start, end, quote = span
-    assert quote == text[start:end]
-    assert quote == DPA_QUOTE
+    match = locate_verified_citation(text, DPA_QUOTE)
+    assert match is not None
+    assert match.slice == text[match.start : match.end]
+    assert match.slice == DPA_QUOTE
+    assert match.mode == "exact"
+    assert match.repaired is False
 
 
 def test_parse_findings_payload_rejects_invalid_json() -> None:

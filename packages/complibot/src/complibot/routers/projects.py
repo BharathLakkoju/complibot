@@ -47,6 +47,7 @@ async def list_projects(
             tenant_id=p.tenant_id,
             name=p.name,
             framework_codes=p.framework_codes,
+            mode=getattr(p, "mode", None) or "contract",
             created_by=p.created_by,
             created_at=p.created_at,
         )
@@ -67,6 +68,7 @@ async def create_project(
         tenant_id=user.tenant_id,
         name=body.name,
         framework_codes=list(body.framework_codes),
+        mode="contract",
         created_by=user.id,
         created_at=datetime.now(UTC),
     )
@@ -86,6 +88,7 @@ async def create_project(
         tenant_id=project.tenant_id,
         name=project.name,
         framework_codes=project.framework_codes,
+        mode=getattr(project, "mode", None) or "contract",
         created_by=project.created_by,
         created_at=project.created_at,
     )

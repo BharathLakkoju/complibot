@@ -21,6 +21,9 @@ FindingKind = Literal["violation", "gap", "partial", "compliant"]
 FindingStatus = Literal["open", "accepted", "rejected", "edited", "escalated"]
 ConfidenceBand = Literal["high", "medium", "low"]
 ProjectRole = Literal["owner", "reviewer", "viewer"]
+ProjectMode = Literal["contract", "url_scan"]
+DocKind = Literal["privacy", "terms", "cookie", "contract"]
+ScanStatus = Literal["queued", "crawling", "reviewing", "ready", "failed"]
 
 
 class Confidence(ApiModel):
@@ -109,6 +112,7 @@ class ProjectOut(ApiModel):
     tenant_id: str
     name: str
     framework_codes: list[FrameworkCode]
+    mode: ProjectMode = "contract"
     created_by: str
     created_at: datetime
 
@@ -120,6 +124,8 @@ class DocumentOut(ApiModel):
     mime_type: str
     status: str
     page_count: int | None = None
+    source_url: str | None = None
+    doc_kind: DocKind = "contract"
     created_at: datetime
 
 
@@ -181,3 +187,44 @@ class ReportOut(ApiModel):
     status: str
     json_url: str | None = None
     pdf_url: str | None = None
+
+
+class ScanCreate(ApiModel):
+    url: str
+
+
+class ScanPageOut(ApiModel):
+    url: str
+    kind: DocKind | Literal["unknown"]
+    title: str | None = None
+    status_code: int | None = None
+    document_id: str | None = None
+    found: bool = True
+
+
+class ScanScoreBreakdown(ApiModel):
+    base: int = 100
+    severity_penalty: int = 0
+    coverage_penalty: int = 0
+    missing_kinds: list[str] = Field(default_factory=list)
+    finding_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class ScanOut(ApiModel):
+    id: str
+    project_id: str
+    review_id: str | None = None
+    seed_url: str
+    status: ScanStatus
+    pages: list[ScanPageOut] = Field(default_factory=list)
+    score: int | None = None
+    score_breakdown: ScanScoreBreakdown | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime
+
+
+class ScanExportOut(ApiModel):
+    format: Literal["json", "md"]
+    content_type: str
+    body: str | dict[str, Any]

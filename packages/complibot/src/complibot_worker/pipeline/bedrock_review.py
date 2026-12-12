@@ -194,145 +194,158 @@ async def run_bedrock_review(
 ) -> None:
     review_res = await db.execute(select(Review).where(Review.id == review_id))
     review = review_res.scalar_one()
-    doc_id = review.document_ids[0]
-    doc_res = await db.execute(select(Document).where(Document.id == doc_id))
-    document = doc_res.scalar_one()
+    doc_ids = list(review.document_ids or [])
+    if not doc_ids:
+        raise DocumentTextError("empty_text", "Review has no documents; cannot run review.")
+
     settings = get_settings()
-    text = await resolve_document_text(db, settings, document, persist=True)
-    if not text.strip():
-        raise DocumentTextError("empty_text", "Document text is empty; cannot run review.")
-
     control_index = _build_control_index(review.framework_codes, frameworks_path)
-    prompt = _build_prompt(
-        framework_codes=review.framework_codes,
-        frameworks_path=frameworks_path,
-        document_text=text,
-    )
     client = bedrock_client or create_bedrock_runtime_client(settings)
-    raw_response = await asyncio.to_thread(_invoke_converse, client, settings, prompt)
-    raw_findings = _parse_findings_payload(raw_response)
-
-    chunk_id = new_id("chk")
     findings_count = 0
     discarded = 0
 
-    for raw in raw_findings:
-        ref = str(_field(raw, "controlRef", "control_ref") or "").strip()
-        if not ref or ref not in control_index:
-            discarded += 1
-            continue
-        fw, ctrl = control_index[ref]
-        kind = coerce_kind(_field(raw, "kind"))
-        if kind is None:
-            discarded += 1
-            continue
-        quote = str(_field(raw, "quote") or "")
-        if kind != "gap":
-            span = locate_verified_citation(text, quote)
-            if span is None:
+    for doc_id in doc_ids:
+        doc_res = await db.execute(select(Document).where(Document.id == doc_id))
+        document = doc_res.scalar_one_or_none()
+        if document is None:
+            raise DocumentTextError("missing_document", f"Document {doc_id} not found.")
+        text = await resolve_document_text(db, settings, document, persist=True)
+        if not text.strip():
+            raise DocumentTextError("empty_text", "Document text is empty; cannot run review.")
+
+        prompt = _build_prompt(
+            framework_codes=review.framework_codes,
+            frameworks_path=frameworks_path,
+            document_text=text,
+        )
+        raw_response = await asyncio.to_thread(_invoke_converse, client, settings, prompt)
+        raw_findings = _parse_findings_payload(raw_response)
+
+        chunk_id = new_id("chk")
+
+        for raw in raw_findings:
+            ref = str(_field(raw, "controlRef", "control_ref") or "").strip()
+            if not ref or ref not in control_index:
                 discarded += 1
                 continue
-            char_start, char_end, verified_quote = span
-        else:
-            char_start, char_end, verified_quote = 0, 0, ""
-            if quote:
-                span = locate_verified_citation(text, quote)
-                if span is None:
+            fw, ctrl = control_index[ref]
+            kind = coerce_kind(_field(raw, "kind"))
+            if kind is None:
+                discarded += 1
+                continue
+            quote = str(_field(raw, "quote") or "")
+            citation_repaired = False
+            if kind != "gap":
+                match = locate_verified_citation(text, quote)
+                if match is None:
                     discarded += 1
                     continue
-                char_start, char_end, verified_quote = span
+                char_start, char_end, verified_quote = match.start, match.end, match.slice
+                citation_repaired = match.repaired
+            else:
+                char_start, char_end, verified_quote = 0, 0, ""
+                if quote:
+                    match = locate_verified_citation(text, quote)
+                    if match is None:
+                        discarded += 1
+                        continue
+                    char_start, char_end, verified_quote = match.start, match.end, match.slice
+                    citation_repaired = match.repaired
 
-        title = str(_field(raw, "title") or f"Review: {ctrl.get('title', ref)}")[:200]
-        rationale = str(_field(raw, "rationale") or "")[:4000]
-        if not rationale.strip():
-            discarded += 1
-            continue
-        remediation_text = str(
-            _field(raw, "remediationSummary", "remediation_summary", "remediation") or ""
-        )[:400]
+            title = str(_field(raw, "title") or f"Review: {ctrl.get('title', ref)}")[:200]
+            rationale = str(_field(raw, "rationale") or "")[:4000]
+            if not rationale.strip():
+                discarded += 1
+                continue
+            remediation_text = str(
+                _field(raw, "remediationSummary", "remediation_summary", "remediation") or ""
+            )[:400]
 
-        draft_id = new_id("dft")
-        if token_streaming and rationale:
-            for i in range(0, len(rationale), 40):
-                part = rationale[i : i + 40]
-                await review_hub.broadcast_ephemeral(
-                    review_id,
-                    {
-                        "v": 1,
-                        "type": "finding.delta",
-                        "id": new_id("evt"),
-                        "reviewId": review_id,
-                        "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                        "payload": {
-                            "draftId": draft_id,
-                            "controlRef": ref,
-                            "field": "rationale",
-                            "text": part,
+            draft_id = new_id("dft")
+            if token_streaming and rationale:
+                for i in range(0, len(rationale), 40):
+                    part = rationale[i : i + 40]
+                    await review_hub.broadcast_ephemeral(
+                        review_id,
+                        {
+                            "v": 1,
+                            "type": "finding.delta",
+                            "id": new_id("evt"),
+                            "reviewId": review_id,
+                            "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                            "payload": {
+                                "draftId": draft_id,
+                                "controlRef": ref,
+                                "field": "rationale",
+                                "text": part,
+                            },
                         },
-                    },
+                    )
+
+            citations: list[Citation] = []
+            if verified_quote:
+                citations.append(
+                    Citation(
+                        document_id=doc_id,
+                        chunk_id=chunk_id,
+                        char_start=char_start,
+                        char_end=char_end,
+                        quote=verified_quote,
+                    )
                 )
 
-        citations: list[Citation] = []
-        if verified_quote:
-            citations.append(
-                Citation(
-                    document_id=doc_id,
-                    chunk_id=chunk_id,
-                    char_start=char_start,
-                    char_end=char_end,
-                    quote=verified_quote,
-                )
-            )
-
-        finding = Finding(
-            id=new_finding_id(),
-            tenant_id=tenant_id,
-            project_id=review.project_id,
-            review_id=review_id,
-            framework=fw,
-            control_id=str(ctrl.get("id", ref)),
-            control_ref=ref,
-            kind=kind,
-            title=title,
-            severity=coerce_severity(_field(raw, "severity")),
-            confidence=Confidence(
-                score=0.72,
-                band="medium",
-                reason="Bedrock assessment (pre-calibration)",
-                calibrated=False,
-            ),
-            rationale=rationale,
-            remediation=Remediation(summary=remediation_text or "Review contractual alignment."),
-            citations=citations,
-            status="open",
-            version=1,
-            provenance=FindingProvenance(
-                provider="bedrock",
-                model_id=settings.bedrock_model_id,
-                prompt_version=PROMPT_VERSION,
-                pack_version="pack-yaml",
-            ),
-            created_at=datetime.now(UTC),
-        )
-        db.add(
-            FindingRow(
-                id=finding.id,
+            finding = Finding(
+                id=new_finding_id(),
                 tenant_id=tenant_id,
                 project_id=review.project_id,
                 review_id=review_id,
-                payload=finding.model_dump(by_alias=True, mode="json"),
+                framework=fw,
+                control_id=str(ctrl.get("id", ref)),
+                control_ref=ref,
+                kind=kind,
+                title=title,
+                severity=coerce_severity(_field(raw, "severity")),
+                confidence=Confidence(
+                    score=0.72,
+                    band="medium",
+                    reason="Bedrock assessment (pre-calibration)",
+                    calibrated=False,
+                ),
+                rationale=rationale,
+                remediation=Remediation(
+                    summary=remediation_text or "Review contractual alignment."
+                ),
+                citations=citations,
+                status="open",
                 version=1,
+                system_flags=["citation_repaired"] if citation_repaired else [],
+                provenance=FindingProvenance(
+                    provider="bedrock",
+                    model_id=settings.bedrock_model_id,
+                    prompt_version=PROMPT_VERSION,
+                    pack_version="pack-yaml",
+                ),
+                created_at=datetime.now(UTC),
             )
-        )
-        await append_review_event(
-            db,
-            tenant_id=tenant_id,
-            review_id=review_id,
-            event_type="finding.created",
-            payload={"finding": finding.model_dump(by_alias=True, mode="json")},
-        )
-        findings_count += 1
-        await db.commit()
+            db.add(
+                FindingRow(
+                    id=finding.id,
+                    tenant_id=tenant_id,
+                    project_id=review.project_id,
+                    review_id=review_id,
+                    payload=finding.model_dump(by_alias=True, mode="json"),
+                    version=1,
+                )
+            )
+            await append_review_event(
+                db,
+                tenant_id=tenant_id,
+                review_id=review_id,
+                event_type="finding.created",
+                payload={"finding": finding.model_dump(by_alias=True, mode="json")},
+            )
+            findings_count += 1
+            await db.commit()
 
     review.status = "completed"
     await append_review_event(

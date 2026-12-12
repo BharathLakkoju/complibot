@@ -59,6 +59,16 @@ jobs:
         env:
           PYTHONPATH: packages/complibot/src
 
+  eval-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --all-extras
+      - run: uv run python eval/run_eval.py --gold v0 --subset smoke --fail-on-gate
+        env:
+          PYTHONPATH: packages/complibot/src;.
+
   web:
     runs-on: ubuntu-latest
     steps:
@@ -79,5 +89,48 @@ jobs:
         working-directory: apps/web
       - run: pnpm build
         working-directory: apps/web
+
+  e2e-local:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: uv sync --all-extras
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/web
+      - name: Start API (sqlite + inline worker)
+        run: |
+          mkdir -p .data
+          nohup uv run uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 > /tmp/api.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8000/health && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8000/health
+        env:
+          PYTHONPATH: packages/complibot/src;.
+          DATABASE_URL: sqlite+aiosqlite:///./.data/complibot-e2e.db
+          INLINE_WORKER: "true"
+          DEV_LOGIN_ENABLED: "true"
+          LLM_PROVIDER: mock
+          APP_ENV: local
+      - name: API demo proof
+        run: uv run python scripts/demo_proof.py --api-url http://127.0.0.1:8000 --base-url http://127.0.0.1:8000 --label local
+        env:
+          PYTHONPATH: packages/complibot/src;.
+          DATABASE_URL: sqlite+aiosqlite:///./.data/complibot-e2e.db
+      - name: Upload proof artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-proof-local
+          path: eval/results/demo-proof-local.json
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8000

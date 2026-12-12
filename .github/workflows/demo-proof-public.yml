@@ -1,0 +1,39 @@
+name: Demo proof (public)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Public HTTPS demo origin
+        required: true
+        type: string
+      api_url:
+        description: API origin (defaults to base_url for Caddy same-origin)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  public-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --all-extras
+      - name: Run public demo proof
+        run: |
+          API="${{ inputs.api_url }}"
+          if [ -z "$API" ]; then API="${{ inputs.base_url }}"; fi
+          uv run python scripts/demo_proof.py \
+            --base-url "${{ inputs.base_url }}" \
+            --api-url "$API" \
+            --label public
+        env:
+          PYTHONPATH: packages/complibot/src;.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-proof-public
+          path: eval/results/demo-proof-public.json

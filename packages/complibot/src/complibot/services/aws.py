@@ -3,7 +3,7 @@ from typing import Any
 
 import aioboto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError
 from complibot.config import Settings
 from complibot.exceptions import ServiceUnavailable
 
@@ -66,7 +66,13 @@ async def ensure_bucket(settings: Settings) -> None:
                 raise ServiceUnavailable("Document storage is unavailable.") from exc
             if not settings.aws_endpoint_url:
                 raise ServiceUnavailable("Document storage is not configured.") from exc
-            await s3.create_bucket(Bucket=settings.s3_bucket)
+            try:
+                await s3.create_bucket(Bucket=settings.s3_bucket)
+            except (ClientError, EndpointConnectionError, BotoCoreError, OSError) as create_exc:
+                raise ServiceUnavailable("Document storage is unavailable.") from create_exc
+        except (EndpointConnectionError, BotoCoreError, OSError) as exc:
+            # LocalStack/down network is a legitimate local state; callers skip optional mirrors.
+            raise ServiceUnavailable("Document storage is unavailable.") from exc
 
 
 async def get_object_bytes(settings: Settings, key: str) -> bytes:
@@ -75,6 +81,8 @@ async def get_object_bytes(settings: Settings, key: str) -> bytes:
         try:
             resp = await s3.get_object(Bucket=settings.s3_bucket, Key=key)
         except ClientError as exc:
+            raise ServiceUnavailable("Could not read uploaded document.") from exc
+        except (EndpointConnectionError, BotoCoreError, OSError) as exc:
             raise ServiceUnavailable("Could not read uploaded document.") from exc
         body = await resp["Body"].read()
         return bytes(body)
@@ -92,6 +100,8 @@ async def put_object_bytes(settings: Settings, key: str, data: bytes, content_ty
             )
         except ClientError as exc:
             raise ServiceUnavailable("Could not store document content.") from exc
+        except (EndpointConnectionError, BotoCoreError, OSError) as exc:
+            raise ServiceUnavailable("Could not store document content.") from exc
 
 
 async def presign_put(settings: Settings, key: str, content_type: str) -> str:
@@ -105,7 +115,8 @@ async def presign_put(settings: Settings, key: str, content_type: str) -> str:
             )
         except ClientError as exc:
             raise ServiceUnavailable("Could not prepare upload URL.") from exc
-
+        except (EndpointConnectionError, BotoCoreError, OSError) as exc:
+            raise ServiceUnavailable("Could not prepare upload URL.") from exc
 
 async def enqueue_review_job(settings: Settings, body: dict[str, Any]) -> None:
     session = aioboto3.Session()

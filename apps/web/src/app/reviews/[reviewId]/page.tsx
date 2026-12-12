@@ -17,8 +17,15 @@ export default function ReviewPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<{ start: number; end: number } | null>(null);
   const highlightRef = useRef<HTMLElement>(null);
-  const { state, setReviewStatus, submitDecision, clearDecisionError, disconnect } =
-    useReviewSocket(reviewId, token);
+  const {
+    state,
+    setReviewStatus,
+    submitDecision,
+    clearDecisionError,
+    clearAwaySummary,
+    sendPresence,
+    disconnect,
+  } = useReviewSocket(reviewId, token);
 
   function handleSignOut() {
     disconnect();
@@ -122,13 +129,20 @@ export default function ReviewPage() {
   }, [highlight, fullText]);
 
   const roleLoaded = state.role !== null;
-  const canDecide = state.role === "owner" || state.role === "reviewer";
-  const decisionsState: "loading" | "enabled" | "view_only" = !roleLoaded
+  const canDecide =
+    state.connected && (state.role === "owner" || state.role === "reviewer") && !state.replaying;
+  const decisionsState: "loading" | "enabled" | "view_only" | "paused" = !roleLoaded
     ? "loading"
-    : canDecide
-      ? "enabled"
-      : "view_only";
+    : !state.connected || state.replaying
+      ? "paused"
+      : state.role === "owner" || state.role === "reviewer"
+        ? "enabled"
+        : "view_only";
   const displayStatus = state.reviewStatus !== "queued" ? state.reviewStatus : restStatus;
+
+  useEffect(() => {
+    if (selectedId) sendPresence(selectedId);
+  }, [selectedId, sendPresence]);
   const reviewDone =
     displayStatus === "completed" || displayStatus === "failed" || displayStatus === "cancelled";
   const docLoadError = docId ? docErrors[docId] : null;
@@ -165,7 +179,14 @@ export default function ReviewPage() {
             Status: {displayStatus} · Accepted {tallies.accepted} · Rejected {tallies.rejected} ·
             Open {tallies.open} ·{" "}
             {state.connected ? "Connected" : "Reconnecting… changes are paused"}
+            {state.replaying ? " · Replaying…" : ""}
           </p>
+          {state.presence.length > 0 && (
+            <p className="text-xs text-[var(--text-muted)]">
+              Viewing:{" "}
+              {state.presence.map((p) => p.userId.slice(0, 8)).join(", ")}
+            </p>
+          )}
         </div>
         <div className="flex flex-col items-end gap-2 text-xs text-[var(--text-muted)]">
           {user && (
@@ -205,6 +226,14 @@ export default function ReviewPage() {
       {!state.connected && (
         <div className="bg-[var(--medium-subtle)] px-4 py-2 text-center text-sm">
           Reconnecting… changes are paused
+        </div>
+      )}
+      {state.awaySummary && (
+        <div className="flex items-center justify-between bg-[var(--accent-subtle,var(--surface-2))] px-4 py-2 text-sm">
+          <span>{state.awaySummary}</span>
+          <button type="button" className="text-xs underline" onClick={clearAwaySummary}>
+            Dismiss
+          </button>
         </div>
       )}
       <div className="grid flex-1 lg:grid-cols-2">
@@ -260,8 +289,16 @@ export default function ReviewPage() {
                     setHighlight({ start: c.charStart, end: c.charEnd });
                   }
                 }}
+                showConflict={state.conflictFindingId === f.id}
+                isOwner={state.role === "owner"}
                 onAccept={() => submitDecision(f.id, "accept", f.version)}
                 onReject={(reason) => submitDecision(f.id, "reject", f.version, reason)}
+                onKeepTheirs={() => clearDecisionError()}
+                onOverride={(reason) =>
+                  submitDecision(f.id, "override", f.version, reason, {
+                    overrideAction: "accept",
+                  })
+                }
               />
             ))}
           </div>

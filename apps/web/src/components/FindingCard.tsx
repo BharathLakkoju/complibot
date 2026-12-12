@@ -20,8 +20,12 @@ export function FindingCard({
   onShowInDoc,
   onAccept,
   onReject,
+  onOverride,
+  onKeepTheirs,
   lowConfidence,
   decisionsState,
+  showConflict,
+  isOwner,
 }: {
   finding: Finding;
   selected: boolean;
@@ -29,11 +33,17 @@ export function FindingCard({
   onShowInDoc: () => void;
   onAccept: () => void;
   onReject: (reason: string) => void;
+  onOverride?: (reason: string) => void;
+  onKeepTheirs?: () => void;
   lowConfidence: boolean;
-  decisionsState: "loading" | "enabled" | "view_only";
+  decisionsState: "loading" | "enabled" | "view_only" | "paused";
+  showConflict?: boolean;
+  isOwner?: boolean;
 }) {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
   const quote = finding.citations[0]?.quote;
 
   return (
@@ -62,6 +72,18 @@ export function FindingCard({
       {lowConfidence && (
         <p className="mt-1 text-xs font-medium text-[var(--high)]">Needs careful review</p>
       )}
+      {(finding.systemFlags?.length ?? 0) > 0 && (
+        <ul className="mt-1 flex flex-wrap gap-1">
+          {finding.systemFlags!.map((flag) => (
+            <li
+              key={flag}
+              className="rounded border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]"
+            >
+              {flag === "citation_repaired" ? "Citation repaired" : flag}
+            </li>
+          ))}
+        </ul>
+      )}
       {quote && (
         <blockquote className="mt-2 border-l-2 border-[var(--border-strong)] pl-2 text-sm italic text-[var(--text-secondary)]">
           &ldquo;{quote}&rdquo;
@@ -83,6 +105,8 @@ export function FindingCard({
         </button>
         {decisionsState === "loading" ? (
           <span className="text-xs text-[var(--text-muted)]">Loading your role…</span>
+        ) : decisionsState === "paused" ? (
+          <span className="text-xs text-[var(--text-muted)]">Reconnecting — decisions paused</span>
         ) : decisionsState === "view_only" ? (
           <span className="text-xs text-[var(--text-muted)]">View-only role — decisions disabled</span>
         ) : (
@@ -109,10 +133,73 @@ export function FindingCard({
             >
               Reject (R)
             </button>
+            {isOwner && finding.status !== "open" && onOverride && (
+              <button
+                type="button"
+                className="rounded border border-[var(--accent)] px-2 py-1 text-xs disabled:opacity-40"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOverrideOpen((v) => !v);
+                }}
+              >
+                Override…
+              </button>
+            )}
           </>
         )}
         <span className="text-xs capitalize text-[var(--text-muted)]">{finding.status}</span>
       </div>
+      {showConflict && (
+        <div
+          className="mt-2 rounded border border-[var(--high)] bg-[var(--high-subtle)] p-2 text-xs"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <p>Another reviewer updated this finding. Keep theirs, or Owner can override.</p>
+          <div className="mt-2 flex gap-2">
+            {onKeepTheirs && (
+              <button type="button" className="rounded border px-2 py-1" onClick={onKeepTheirs}>
+                Keep theirs
+              </button>
+            )}
+            {isOwner && onOverride && (
+              <button
+                type="button"
+                className="rounded border border-[var(--accent)] px-2 py-1"
+                onClick={() => setOverrideOpen(true)}
+              >
+                Override…
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {overrideOpen && isOwner && onOverride && (
+        <div
+          className="mt-2 flex flex-col gap-2 rounded border border-[var(--border)] bg-[var(--surface)] p-2"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <label className="text-xs text-[var(--text-secondary)]">
+            Override reason (min {MIN_REJECT_REASON} characters)
+          </label>
+          <textarea
+            className="min-h-[60px] rounded border border-[var(--border)] p-2 text-sm"
+            value={overrideReason}
+            onChange={(e) => setOverrideReason(e.target.value)}
+          />
+          <button
+            type="button"
+            className="self-start rounded bg-[var(--accent)] px-2 py-1 text-xs text-white disabled:opacity-40"
+            disabled={overrideReason.trim().length < MIN_REJECT_REASON}
+            onClick={() => {
+              onOverride(overrideReason.trim());
+              setOverrideOpen(false);
+              setOverrideReason("");
+            }}
+          >
+            Confirm override (accept)
+          </button>
+        </div>
+      )}
       {rejectOpen && decisionsState === "enabled" && (
         <div
           className="mt-2 flex flex-col gap-2 rounded border border-[var(--border)] bg-[var(--surface)] p-2"

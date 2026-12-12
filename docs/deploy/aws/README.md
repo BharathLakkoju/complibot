@@ -1,25 +1,38 @@
 # AWS deployment guide — CompliBot (demo environment)
 
-This folder is a **click-by-click** runbook for deploying the Compliance Review Copilot backend on **AWS** and the frontend on **Vercel** (PRD default). It matches [`ai/build/skills/deploy-to-aws/SKILL.md`](../../../ai/build/skills/deploy-to-aws/SKILL.md) and [`ai/build/.cursor/rules/aws-iac.mdc`](../../../ai/build/.cursor/rules/aws-iac.mdc).
+**Current demo (ship this):** single EC2 + Caddy + on-box Postgres + S3 + SQS, HS256 email/password auth. Follow **[ec2-single-instance.md](ec2-single-instance.md)**. Prove it with `uv run python scripts/demo_proof.py --base-url https://<demo> --label public` and open `/demo-proof`.
+
+The numbered Fargate / RDS / Cognito / Vercel steps below are a **future** full-PRD path. They are not what the Terraform under `infra/terraform/envs/demo/` deploys today.
 
 | | |
 |---|---|
 | **Environment name** | `demo` |
 | **Recommended region** | `us-east-1` (N. Virginia) |
 | **GitHub repo** | `https://github.com/BharathLakkoju/complibot` |
-| **Cost target** | ~$75/month (full ECS/RDS runbook) **or** [< $10/month single EC2](ec2-single-instance.md) |
+| **Cost target** | [< $10/month single EC2](ec2-single-instance.md) (current) · ~$75/month ECS/RDS (future) |
 
-## What you are deploying
+## What the budget demo deploys (current)
+
+| Piece | Platform |
+|-------|----------|
+| Next.js UI + FastAPI + worker | **One EC2** via `docker-compose.prod.yml` + Caddy TLS |
+| Postgres | **On-box** (compose) |
+| Documents | **S3** |
+| Review jobs | **SQS** + DLQ |
+| Login | **HS256** register/login (`DEV_AUTH_SECRET`); optional gated `dev-login` |
+| LLM | mock or OpenRouter (Bedrock optional) |
+
+## Future full-PRD path (not current Terraform)
 
 | Piece | Platform | Doc step |
 |-------|----------|----------|
-| Next.js UI (`apps/web`) | **Vercel** | [15-vercel-frontend.md](15-vercel-frontend.md) |
+| Next.js UI (`apps/web`) | **Vercel** (future) | [15-vercel-frontend.md](15-vercel-frontend.md) |
 | FastAPI + WebSocket (`apps/api`) | **ECS Fargate** + **ALB** | [11-ecs-fargate-api-worker.md](11-ecs-fargate-api-worker.md), [12-alb-acm-dns.md](12-alb-acm-dns.md) |
 | Pipeline worker (`apps/worker`) | **ECS Fargate** | [11-ecs-fargate-api-worker.md](11-ecs-fargate-api-worker.md) |
 | Postgres + pgvector | **RDS** | [06-rds-postgres.md](06-rds-postgres.md) |
 | Documents / reports | **S3** | [07-s3-bucket.md](07-s3-bucket.md) |
 | Review jobs | **SQS** + DLQ | [08-sqs-queues.md](08-sqs-queues.md) |
-| Login (JWT) | **Cognito** | [09-cognito.md](09-cognito.md) |
+| Login (JWT) | **Cognito** (future) | [09-cognito.md](09-cognito.md) |
 | LLM / embeddings | **Bedrock** | [02-bedrock-model-access.md](02-bedrock-model-access.md) |
 | Container images | **ECR** | [10-ecr-docker.md](10-ecr-docker.md) |
 | Config / DB secrets | **SSM** + **Secrets Manager** | [13-ssm-secrets-env.md](13-ssm-secrets-env.md) |
@@ -56,11 +69,10 @@ For a **single EC2** stack under **$10/month** (Postgres on-box, S3 + SQS only),
 The **ECS + RDS** path still needs:
 
 - **Terraform modules** under `infra/terraform/modules/` (Fargate/ALB/RDS — not the EC2 demo)
-- **Cognito JWT** validation in the API (today: `dev-login` only for local)
-- **Bedrock pipeline** (today: mock worker for demo)
-- **Alembic migrations** under `database/alembic/`
+- **Cognito JWKS** validation in the API (demo uses HS256 register/login today)
+- **Bedrock** as the default LLM (demo often uses mock/OpenRouter)
 
-Use this runbook for infrastructure; track app wiring in GitHub issues or follow-up PRs.
+Alembic migrations live under `database/alembic/` (`0001_baseline`, `0002_report_signoff`). Live probe is `GET /health`.
 
 ## Naming convention (use everywhere)
 

@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 def _doc_out(doc: Document) -> DocumentOut:
+    kind = getattr(doc, "doc_kind", None) or "contract"
     return DocumentOut(
         id=doc.id,
         project_id=doc.project_id,
@@ -35,6 +36,8 @@ def _doc_out(doc: Document) -> DocumentOut:
         mime_type=doc.mime_type,
         status=doc.status,
         page_count=doc.page_count,
+        source_url=getattr(doc, "source_url", None),
+        doc_kind=kind,  # type: ignore[arg-type]
         created_at=doc.created_at,
     )
 

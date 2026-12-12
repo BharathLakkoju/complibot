@@ -6,7 +6,14 @@ from typing import Any
 
 import jwt
 from complibot.config import get_settings
-from complibot.db.models import FindingRow, ProjectMember, Review, ReviewDecisionRow, ReviewEvent
+from complibot.db.models import (
+    FindingRow,
+    ProjectMember,
+    ReportVersion,
+    Review,
+    ReviewDecisionRow,
+    ReviewEvent,
+)
 from complibot.db.session import SessionLocal
 from complibot.ids import new_decision_id
 from complibot.schemas import Finding, ReviewDecision
@@ -385,3 +392,18 @@ async def _handle_decision(
             payload={"decision": decision_json},
         )
         await db.commit()
+        # AC-RPT-05: a decision after sign-off opens a new draft report version.
+        from complibot.services.reports import generate_draft_report
+
+        project_id = updated.project_id
+        signed = (
+            await db.execute(
+                select(ReportVersion).where(
+                    ReportVersion.project_id == project_id,
+                    ReportVersion.tenant_id == tenant_id,
+                    ReportVersion.status == "signed",
+                )
+            )
+        ).scalar_one_or_none()
+        if signed is not None:
+            await generate_draft_report(db, project_id=project_id, tenant_id=tenant_id)
